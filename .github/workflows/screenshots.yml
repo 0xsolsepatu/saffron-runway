@@ -16,11 +16,12 @@ jobs:
           google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=4000 --screenshot=screenshots/title.png "file://$PWD/game/index.html"
           python3 - <<'PY'
           html = open('game/index.html').read()
-          js = "function go(){var c=document.querySelector('canvas');var ts=[window,document,document.body,c];ts.forEach(function(t){if(!t)return;['keydown','keyup'].forEach(function(k){t.dispatchEvent(new KeyboardEvent(k,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));});['pointerdown','mousedown','pointerup','mouseup','click'].forEach(function(k){t.dispatchEvent(new MouseEvent(k,{bubbles:true,clientX:800,clientY:500}));});});}setTimeout(go,300);setTimeout(go,800);setTimeout(go,1500);"
-          inject = '<script>' + js + '</script>'
-          open('/tmp/gameplay.html','w').write(html + inject)
+          html = html.replace("mode: 'title'", "mode: 'flying'")
+          html = html.replace('demo: false', 'demo: true')
+          html = html.replace('t: 0, z: 0,', 't: 0, z: 650,')
+          open('/tmp/gameplay.html','w').write(html)
           PY
-          google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=9000 --screenshot=screenshots/gameplay.png "file:///tmp/gameplay.html"
+          google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=6000 --screenshot=screenshots/gameplay.png "file:///tmp/gameplay.html"
           ls -la screenshots
       - name: Commit screenshots
         run: |

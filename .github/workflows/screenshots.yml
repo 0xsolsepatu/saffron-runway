@@ -16,15 +16,17 @@ jobs:
           google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=4000 --screenshot=screenshots/title.png "file://$PWD/game/index.html"
           python3 - <<'PY'
           html = open('game/index.html').read()
-          inject = "<script>setTimeout(()=>{window.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));document.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));var c=document.querySelector('canvas');if(c)c.click();},600)</script>"
-          open('/tmp/gameplay.html','w').write(html.replace('</body>', inject + '</body>'))
+          js = "function go(){var c=document.querySelector('canvas');var ts=[window,document,document.body,c];ts.forEach(function(t){if(!t)return;['keydown','keyup'].forEach(function(k){t.dispatchEvent(new KeyboardEvent(k,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));});['pointerdown','mousedown','pointerup','mouseup','click'].forEach(function(k){t.dispatchEvent(new MouseEvent(k,{bubbles:true,clientX:800,clientY:500}));});});}setTimeout(go,300);setTimeout(go,800);setTimeout(go,1500);"
+          inject = '<script>' + js + '</script>'
+          open('/tmp/gameplay.html','w').write(html + inject)
           PY
-          google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=7000 --screenshot=screenshots/gameplay.png "file:///tmp/gameplay.html"
+          google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=9000 --screenshot=screenshots/gameplay.png "file:///tmp/gameplay.html"
           ls -la screenshots
       - name: Commit screenshots
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add screenshots
-          git commit -m "Add game screenshots" || echo "no changes"
+          git commit -m "Update game screenshots" || echo "no changes"
+          git pull --rebase origin main || true
           git push

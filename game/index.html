@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saffron Runway — a dawn delivery flight</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #1b1030; overflow: hidden; }
+  #wrap { position: fixed; inset: 0; display: grid; place-items: center;
+          background: radial-gradient(120% 90% at 50% 0%, #3a1c5e 0%, #1b1030 70%); }
+  canvas { width: min(100vw, 177.78vh); height: min(56.25vw, 100vh); display: block;
+           box-shadow: 0 24px 80px rgba(0,0,0,.55); border-radius: 6px; cursor: crosshair; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="sky" width="1280" height="720"></canvas></div>
+<script>
+'use strict';
+// Saffron Runway: carry the morning post over a dawn archipelago.
+// Thread eight harbour rings, then put the little plane down on the
+// lighthouse runway before the sun clears the volcano. Everything is
+// drawn with canvas paths; the terrain is seeded, so every flight over
+// the islands is the same flight and skill is what changes.
+const cv = document.getElementById('sky');
+const g = cv.getContext('2d');
+const W = 1280, H = 720, HORIZON = 300;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+// Deterministic terrain: a tiny integer hash, no Math.random anywhere.
+function hash(n) { let x = (n * 2654435761) >>> 0; x ^= x >>> 13; x = (x * 1274126177) >>> 0; return ((x ^ (x >>> 16)) >>> 0) / 4294967296; }
+function noise1(x) { const i = Math.floor(x), f = x - i, s = f * f * (3 - 2 * f); return lerp(hash(i), hash(i + 1), s); }
+
+// The course: eight rings at fixed stations, then the runway.
+const RINGS = [
+  { z: 900,  x: -60,  y: 150 }, { z: 1700, x: 120,  y: 210 },
+  { z: 2500, x: -170, y: 120 }, { z: 3300, x: 40,   y: 260 },
+  { z: 4100, x: 210,  y: 170 }, { z: 4900, x: -120, y: 300 },
+  { z: 5700, x: -240, y: 190 }, { z: 6500, x: 90,   y: 150 },
+];
+const RUNWAY_Z = 7600;
+const state = {
+  mode: 'title',        // title | flying | landed | ditched | done
+  t: 0, z: 0, x: 0, y: 170, vx: 0, vy: 0,
+  speed: 0, throttle: 0.55, bank: 0, pitch: 0,
+  ring: 0, score: 0, message: '', messageT: 0, shake: 0,
+  wind: 0, post: 8, best: 0, demo: false,
+};
+const keys = {};
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+  if (e.code === 'Enter' && state.mode !== 'flying') startFlight();
+  if (e.code === 'KeyR') startFlight();
+  if (e.code === 'KeyP' && state.mode === 'flying') state.mode = 'paused';
+  else if (e.code === 'KeyP' && state.mode === 'paused') state.mode = 'flying';
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+let mouse = null;
+cv.addEventListener('pointermove', e => {
+  const r = cv.getBoundingClientRect();
+  mouse = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+});
+cv.addEventListener('pointerdown', () => { if (state.mode !== 'flying') startFlight(); });
+function startFlight() {
+  state.mode = 'flying'; state.t = 0; state.z = 0; state.x = 0; state.y = 170;
+  state.vx = 0; state.vy = 0; state.speed = 90; state.throttle = 0.55;
+  state.ring = 0; state.score = 0; state.post = 8; state.shake = 0;
+  say('Thread the harbour rings, then land by the lighthouse.');
+}
+function say(m) { state.message = m; state.messageT = 4; }
+// Project a world point (x right, y up, z ahead of the nose) to screen.
+function project(x, y, z) {
+  const dz = Math.max(24, z - state.z);
+  const s = 620 / dz;
+  return { x: W / 2 + (x - state.x) * s, y: HORIZON + (state.y - y) * s * 0.72, s, dz };
+}
+function islandAt(i) {
+  // One island every 620 m, alternating sides, seeded shape.
+  const z = i * 620 + 420;
+  const side = i % 2 === 0 ? -1 : 1;
+  return { z, x: side * (330 + hash(i * 7 + 1) * 420), w: 190 + hash(i * 7 + 2) * 260,
+           h: 46 + hash(i * 7 + 3) * 120, seed: i * 7, volcano: i === 9, light: i === 12 };
+}
+function drawSky() {
+  const grad = g.createLinearGradient(0, 0, 0, HORIZON + 60);
+  grad.addColorStop(0, '#2c1a5e'); grad.addColorStop(0.45, '#7a2e6d');
+  grad.addColorStop(0.78, '#e2603f'); grad.addColorStop(1, '#ffb35c');
+  g.fillStyle = grad; g.fillRect(0, 0, W, HORIZON + 60);
+  // Sun low over the sea, slightly right of the course line.
+  const sunX = W / 2 + 150 - state.x * 0.12, sunY = HORIZON - 46;
+  const glow = g.createRadialGradient(sunX, sunY, 8, sunX, sunY, 240);
+  glow.addColorStop(0, 'rgba(255,226,160,0.95)'); glow.addColorStop(0.25, 'rgba(255,170,90,0.45)');
+  glow.addColorStop(1, 'rgba(255,140,80,0)');
+  g.fillStyle = glow; g.fillRect(sunX - 260, sunY - 260, 520, 520);
+  g.fillStyle = '#ffe9b0'; g.beginPath(); g.arc(sunX, sunY, 34, 0, 7); g.fill();
+  // Stars fading out near the top of the frame.
+  g.fillStyle = 'rgba(255,240,210,0.8)';
+  for (let i = 0; i < 90; i++) {
+    const sx = hash(i * 3 + 40) * W, sy = hash(i * 3 + 41) * 190;
+    g.globalAlpha = (1 - sy / 200) * (0.35 + 0.65 * hash(i * 3 + 42));
+    g.fillRect(sx, sy, 2, 2);
+  }
+  g.globalAlpha = 1;
+  // Layered cloud bands drifting with parallax.
+  for (let band = 0; band < 3; band++) {
+    const cy = 96 + band * 74, drift = (state.t * (4 + band * 3) + state.z * 0.004 * (band + 1)) % 460;
+    g.fillStyle = ['rgba(70,36,110,0.55)', 'rgba(150,62,110,0.5)', 'rgba(255,150,105,0.42)'][band];
+    for (let i = -1; i < 4; i++) {
+      const cx = i * 460 - drift + hash(band * 31 + i + 60) * 120;
+      for (let p = 0; p < 5; p++) {
+        g.beginPath();
+        g.ellipse(cx + p * 52, cy + Math.sin(p * 1.7 + band) * 7, 74 - p * 7, 15 + band * 3, 0, 0, 7);
+        g.fill();
+      }
+    }
+  }
+}
+function drawSea() {
+  const grad = g.createLinearGradient(0, HORIZON, 0, H);
+  grad.addColorStop(0, '#f28a52'); grad.addColorStop(0.18, '#8c4a72');
+  grad.addColorStop(0.55, '#2e2a63'); grad.addColorStop(1, '#191738');
+  g.fillStyle = grad; g.fillRect(0, HORIZON, W, H - HORIZON);
+  // Sun glitter path on the water.
+  const sunX = W / 2 + 150 - state.x * 0.12;
+  for (let i = 0; i < 46; i++) {
+    const y = HORIZON + 8 + i * 9.4, wdt = 26 + i * 5.2;
+    const off = (noise1(i * 0.7 + state.t * 0.6) - 0.5) * wdt * 0.9;
+    g.fillStyle = 'rgba(255,190,110,' + (0.5 - i * 0.009) + ')';
+    g.fillRect(sunX + off - wdt / 2, y, wdt * (0.4 + hash(i + 90) * 0.6), 3);
+  }
+  // Moving wave strokes, denser near the bottom of the frame.
+  g.strokeStyle = 'rgba(190,200,255,0.28)'; g.lineWidth = 2;
+  for (let i = 0; i < 60; i++) {
+    const depth = ((i * 173 + state.z * 2.2) % 900) / 900;
+    const y = HORIZON + 14 + depth * depth * (H - HORIZON - 30);
+    const x = hash(i * 11 + 5) * W - state.x * depth * 0.4;
+    const len = 14 + depth * 90;
+    g.globalAlpha = 0.12 + depth * 0.5;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + len, y); g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+function drawIsland(isl) {
+  const base = project(isl.x, 0, isl.z);
+  if (base.dz > 5200 || base.x < -700 || base.x > W + 700) return;
+  const w = isl.w * base.s, h = isl.h * base.s * 0.72;
+  if (w < 4) return;
+  // Sand rim, then the green shoulder, then the rocky crest.
+  g.fillStyle = '#e8b06a';
+  g.beginPath(); g.ellipse(base.x, base.y, w * 0.62, h * 0.30, 0, 0, 7); g.fill();
+  const ridge = [];
+  for (let p = 0; p <= 10; p++) {
+    const t = p / 10, px = base.x + (t - 0.5) * w * 1.1;
+    const py = base.y - Math.sin(t * Math.PI) * h * (0.55 + noise1(isl.seed + t * 4) * 0.6);
+    ridge.push([px, py]);
+  }
+  g.fillStyle = isl.volcano ? '#5a3a56' : '#2e6b57';
+  g.beginPath(); g.moveTo(ridge[0][0], base.y + 2);
+  ridge.forEach(pt => g.lineTo(pt[0], pt[1]));
+  g.lineTo(ridge[10][0], base.y + 2); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(255,170,100,0.35)';
+  g.beginPath(); g.moveTo(ridge[5][0], ridge[5][1]);
+  for (let p = 5; p <= 10; p++) g.lineTo(ridge[p][0], ridge[p][1]);
+  g.lineTo(ridge[10][0], base.y + 2); g.lineTo(ridge[5][0], base.y + 2);
+  g.closePath(); g.fill();
+  if (isl.volcano) {
+    const top = ridge[5];
+    g.fillStyle = '#ff7a3c'; g.beginPath(); g.ellipse(top[0], top[1] + 3, w * 0.07, h * 0.06, 0, 0, 7); g.fill();
+    g.fillStyle = 'rgba(255,220,200,0.5)';
+    for (let p = 0; p < 4; p++) {
+      g.beginPath();
+      g.ellipse(top[0] + p * w * 0.05 + Math.sin(state.t + p) * 4, top[1] - h * (0.22 + p * 0.2), w * (0.05 + p * 0.03), h * 0.09, 0, 0, 7);
+      g.fill();
+    }
+  }
+  // Palms: a bent trunk and five fronds, scaled with distance.
+  if (w > 60) {
+    g.strokeStyle = '#173d2e'; g.lineWidth = Math.max(1.4, w * 0.008);
+    for (let p = 0; p < 6; p++) {
+      const t = 0.16 + hash(isl.seed + p * 3) * 0.68;
+      const px = base.x + (t - 0.5) * w * 1.05;
+      const py = base.y - Math.sin(t * Math.PI) * h * 0.55;
+      const ph = h * (0.34 + hash(isl.seed + p * 3 + 1) * 0.2);
+      g.beginPath(); g.moveTo(px, py);
+      g.quadraticCurveTo(px + ph * 0.2, py - ph * 0.6, px + ph * 0.42, py - ph); g.stroke();
+      for (let f = 0; f < 5; f++) {
+        const a = -0.4 - f * 0.55;
+        g.beginPath(); g.moveTo(px + ph * 0.42, py - ph);
+        g.quadraticCurveTo(px + ph * 0.42 + Math.cos(a) * ph * 0.4, py - ph + Math.sin(a) * ph * 0.3 - ph * 0.16,
+                           px + ph * 0.42 + Math.cos(a) * ph * 0.62, py - ph + Math.sin(a) * ph * 0.42);
+        g.stroke();
+      }
+    }
+  }
+  if (isl.light && w > 30) drawLighthouse(base.x + w * 0.18, base.y - h * 0.5, h);
+}
+function drawLighthouse(x, y, h) {
+  const lh = h * 0.95, lw = Math.max(4, h * 0.13);
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = i % 2 ? '#c33d4e' : '#f6ead8';
+    g.fillRect(x - lw / 2 + i * lw * 0.05, y - lh + i * lh / 4, lw - i * lw * 0.1, lh / 4);
+  }
+  g.fillStyle = '#2b2340'; g.fillRect(x - lw * 0.62, y - lh - lw * 0.5, lw * 1.24, lw * 0.5);
+  const beam = 0.5 + 0.5 * Math.sin(state.t * 1.6);
+  const grad = g.createLinearGradient(x, y - lh, x + 340, y - lh + 40);
+  grad.addColorStop(0, 'rgba(255,240,180,' + (0.35 + beam * 0.3) + ')');
+  grad.addColorStop(1, 'rgba(255,240,180,0)');
+  g.fillStyle = grad;
+  g.beginPath(); g.moveTo(x, y - lh - lw * 0.2);
+  g.lineTo(x + 340, y - lh - 26); g.lineTo(x + 340, y - lh + 66); g.closePath(); g.fill();
+  g.fillStyle = '#ffe9a8'; g.beginPath(); g.arc(x, y - lh - lw * 0.25, lw * 0.34, 0, 7); g.fill();
+}
+function drawRing(r, idx) {
+  const p = project(r.x, r.y, r.z);
+  if (p.dz > 4200 || p.dz < 30) return;
+  const rad = Math.max(3, 58 * p.s);
+  const next = idx === state.ring;
+  const done = idx < state.ring;
+  g.save();
+  g.globalAlpha = done ? 0.25 : 1;
+  g.lineWidth = Math.max(2, rad * 0.09);
+  g.strokeStyle = next ? '#ffd166' : '#7fe7dc';
+  g.shadowColor = next ? '#ffb35c' : '#2bb3a3'; g.shadowBlur = next ? 22 : 8;
+  g.beginPath(); g.arc(p.x, p.y, rad, 0, 7); g.stroke();
+  g.shadowBlur = 0;
+  // Lanterns around the hoop, lit in sequence on the target ring.
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * Math.PI * 2 + (next ? state.t * 0.9 : 0);
+    const lx = p.x + Math.cos(a) * rad, ly = p.y + Math.sin(a) * rad;
+    g.fillStyle = next && i % 2 === 0 ? '#fff3c4' : '#ff9d5c';
+    g.beginPath(); g.arc(lx, ly, Math.max(1.6, rad * 0.055), 0, 7); g.fill();
+  }
+  if (next && p.dz > 260) {
+    g.fillStyle = 'rgba(255,243,196,0.95)';
+    g.font = '700 ' + Math.max(13, rad * 0.3) + 'px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(Math.round(p.dz) + ' m', p.x, p.y - rad - 12);
+  }
+  g.restore();
+}
+function drawRunway() {
+  const near = project(0, 0, RUNWAY_Z), far = project(0, 0, RUNWAY_Z + 900);
+  if (near.dz > 5200) return;
+  const nw = Math.max(2, 46 * near.s), fw = Math.max(1, 46 * far.s);
+  // The strip sits on its own flat island with a harbour wall.
+  g.fillStyle = '#e8b06a';
+  g.beginPath(); g.ellipse(near.x, near.y + nw * 0.22, nw * 3.4, nw * 0.5, 0, 0, 7); g.fill();
+  g.fillStyle = '#3c3654';
+  g.beginPath();
+  g.moveTo(near.x - nw, near.y); g.lineTo(near.x + nw, near.y);
+  g.lineTo(far.x + fw, far.y); g.lineTo(far.x - fw, far.y);
+  g.closePath(); g.fill();
+  g.strokeStyle = '#f6ead8'; g.lineWidth = Math.max(1, nw * 0.05);
+  for (let i = 0; i < 9; i++) {
+    const t = i / 9, a = project(0, 0, RUNWAY_Z + t * 900), b = project(0, 0, RUNWAY_Z + t * 900 + 46);
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+  }
+  // Threshold lamps and the windsock.
+  for (const side of [-1, 1]) {
+    const lamp = project(side * 52, 6, RUNWAY_Z);
+    g.fillStyle = '#aef29a'; g.beginPath(); g.arc(lamp.x, lamp.y, Math.max(2, nw * 0.09), 0, 7); g.fill();
+  }
+  const sock = project(88, 26, RUNWAY_Z + 120);
+  g.strokeStyle = '#f6ead8'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(sock.x, sock.y + 30 * sock.s); g.lineTo(sock.x, sock.y); g.stroke();
+  g.fillStyle = '#ff7a3c';
+  g.beginPath(); g.moveTo(sock.x, sock.y);
+  g.lineTo(sock.x + 34 * sock.s * (1 + state.wind), sock.y + 5 * sock.s);
+  g.lineTo(sock.x, sock.y + 10 * sock.s); g.closePath(); g.fill();
+  if (near.dz < 2600 && state.ring >= RINGS.length) {
+    g.fillStyle = '#fff3c4'; g.font = '700 20px system-ui, sans-serif'; g.textAlign = 'center';
+    g.fillText('RUNWAY ' + Math.round(near.dz) + ' m — ease her down', near.x, near.y - nw - 26);
+  }
+}
+function drawBoat(i) {
+  const z = 500 + i * 1150, x = (i % 2 ? 1 : -1) * (260 + hash(i * 13) * 260);
+  const p = project(x + Math.sin(state.t * 0.4 + i) * 8, 0, z);
+  if (p.dz > 3600 || p.s < 0.05) return;
+  const w = 54 * p.s, h = 30 * p.s;
+  g.fillStyle = '#7a3b2e';
+  g.beginPath(); g.moveTo(p.x - w / 2, p.y); g.lineTo(p.x + w / 2, p.y);
+  g.lineTo(p.x + w * 0.34, p.y + h * 0.34); g.lineTo(p.x - w * 0.34, p.y + h * 0.34);
+  g.closePath(); g.fill();
+  g.strokeStyle = '#f6ead8'; g.lineWidth = Math.max(1, p.s * 2);
+  g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x, p.y - h); g.stroke();
+  g.fillStyle = 'rgba(246,234,216,0.92)';
+  g.beginPath(); g.moveTo(p.x, p.y - h); g.lineTo(p.x, p.y - h * 0.12);
+  g.lineTo(p.x + w * 0.4, p.y - h * 0.12); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(255,200,130,0.8)';
+  g.beginPath(); g.arc(p.x - w * 0.2, p.y - h * 0.18, Math.max(1.4, p.s * 3), 0, 7); g.fill();
+}
+function drawBirds() {
+  g.strokeStyle = 'rgba(30,20,50,0.75)'; g.lineWidth = 2.4;
+  for (let i = 0; i < 7; i++) {
+    const bx = ((hash(i * 17 + 3) * W + state.t * (14 + i * 2)) % (W + 120)) - 60;
+    const by = 120 + hash(i * 17 + 4) * 150 + Math.sin(state.t * 2 + i) * 6;
+    const flap = Math.sin(state.t * 7 + i * 1.7) * 6;
+    g.beginPath();
+    g.moveTo(bx - 13, by + flap); g.quadraticCurveTo(bx - 4, by - 5, bx, by);
+    g.quadraticCurveTo(bx + 4, by - 5, bx + 13, by + flap); g.stroke();
+  }
+}
+function drawPlane() {
+  // Chase view: the little post plane from behind and slightly above.
+  const cx = W / 2 + state.bank * -26, cy = H - 168 + state.pitch * 22;
+  g.save(); g.translate(cx, cy); g.rotate(state.bank * 0.42);
+  g.fillStyle = 'rgba(20,10,40,0.30)';
+  g.beginPath(); g.ellipse(0, 118, 150, 15, 0, 0, 7); g.fill();
+  // Tailplane and fin.
+  g.fillStyle = '#b23a48';
+  g.beginPath(); g.moveTo(-58, 26); g.lineTo(58, 26); g.lineTo(40, 44); g.lineTo(-40, 44); g.closePath(); g.fill();
+  g.beginPath(); g.moveTo(0, -6); g.lineTo(10, 34); g.lineTo(-12, 34); g.closePath(); g.fill();
+  g.fillStyle = '#ffd166'; g.beginPath(); g.arc(0, 20, 7, 0, 7); g.fill();
+  // Main wing with saffron tips and lit navigation lamps.
+  const wing = g.createLinearGradient(-230, 0, 230, 0);
+  wing.addColorStop(0, '#e2603f'); wing.addColorStop(0.5, '#f4a259'); wing.addColorStop(1, '#e2603f');
+  g.fillStyle = wing;
+  g.beginPath();
+  g.moveTo(-238, 6); g.quadraticCurveTo(-120, -16, -34, -8); g.lineTo(34, -8);
+  g.quadraticCurveTo(120, -16, 238, 6); g.quadraticCurveTo(120, 22, 30, 18);
+  g.lineTo(-30, 18); g.quadraticCurveTo(-120, 22, -238, 6); g.closePath(); g.fill();
+  g.fillStyle = '#ff5d5d'; g.beginPath(); g.arc(-238, 6, 6, 0, 7); g.fill();
+  g.fillStyle = '#7fe7a0'; g.beginPath(); g.arc(238, 6, 6, 0, 7); g.fill();
+  // Fuselage, canopy with a warm instrument glow, mail sacks.
+  const body = g.createLinearGradient(0, -46, 0, 52);
+  body.addColorStop(0, '#fdf3e0'); body.addColorStop(1, '#d9a05b');
+  g.fillStyle = body;
+  g.beginPath(); g.ellipse(0, 4, 34, 54, 0, 0, 7); g.fill();
+  g.fillStyle = '#8a5a33';
+  g.beginPath(); g.ellipse(-30, 30, 13, 18, 0.4, 0, 7); g.fill();
+  g.beginPath(); g.ellipse(30, 30, 13, 18, -0.4, 0, 7); g.fill();
+  g.fillStyle = '#23304f';
+  g.beginPath(); g.ellipse(0, -22, 21, 27, 0, 0, 7); g.fill();
+  g.fillStyle = 'rgba(255,190,110,0.9)';
+  g.beginPath(); g.ellipse(0, -12, 13, 8, 0, 0, 7); g.fill();
+  g.fillStyle = '#3a2a1a'; g.beginPath(); g.arc(0, -30, 8, 0, 7); g.fill();
+  g.fillStyle = '#c33d4e'; g.fillRect(-9, -40, 18, 6);
+  // Propeller blur ahead of the nose.
+  g.strokeStyle = 'rgba(40,30,60,0.35)'; g.lineWidth = 5;
+  g.beginPath(); g.ellipse(0, -58, 44, 7, 0, 0, 7); g.stroke();
+  g.restore();
+}
+function panel(x, y, w, h) {
+  g.fillStyle = 'rgba(18,14,38,0.62)';
+  g.strokeStyle = 'rgba(255,209,102,0.55)'; g.lineWidth = 1.4;
+  g.beginPath(); g.roundRect(x, y, w, h, 12); g.fill(); g.stroke();
+}
+function gauge(x, y, r, frac, label, value, colour) {
+  g.fillStyle = 'rgba(10,10,26,0.85)';
+  g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  g.strokeStyle = 'rgba(246,234,216,0.7)'; g.lineWidth = 2; g.stroke();
+  for (let i = 0; i <= 10; i++) {
+    const a = Math.PI * 0.75 + i / 10 * Math.PI * 1.5;
+    g.strokeStyle = i % 5 === 0 ? '#ffd166' : 'rgba(246,234,216,0.5)';
+    g.beginPath();
+    g.moveTo(x + Math.cos(a) * (r - 7), y + Math.sin(a) * (r - 7));
+    g.lineTo(x + Math.cos(a) * (r - 2), y + Math.sin(a) * (r - 2)); g.stroke();
+  }
+  const a = Math.PI * 0.75 + clamp(frac, 0, 1) * Math.PI * 1.5;
+  g.strokeStyle = colour; g.lineWidth = 3.4;
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * (r - 10), y + Math.sin(a) * (r - 10)); g.stroke();
+  g.fillStyle = '#ffd166'; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill();
+  g.fillStyle = '#f6ead8'; g.textAlign = 'center';
+  g.font = '700 15px system-ui, sans-serif'; g.fillText(value, x, y + r - 12);
+  g.font = '600 10px system-ui, sans-serif'; g.fillStyle = 'rgba(246,234,216,0.75)';
+  g.fillText(label, x, y + r + 13);
+}
+function headingDeg() {
+  const target = state.ring < RINGS.length ? RINGS[state.ring] : { x: 0, z: RUNWAY_Z };
+  return Math.round((Math.atan2(target.x - state.x, Math.max(1, target.z - state.z)) * 180 / Math.PI + 360) % 360);
+}
+function drawHud() {
+  // Top strip: route progress, score, post remaining.
+  panel(22, 18, 418, 58);
+  g.textAlign = 'left'; g.fillStyle = '#ffd166';
+  g.font = '800 19px system-ui, sans-serif';
+  g.fillText('SAFFRON RUNWAY', 40, 44);
+  g.fillStyle = '#f6ead8'; g.font = '600 14px system-ui, sans-serif';
+  const leg = state.ring < RINGS.length ? 'ring ' + (state.ring + 1) + ' of 8' : 'final approach';
+  g.fillText(leg + '   ·   score ' + state.score + '   ·   post ' + state.post + '/8', 40, 66);
+  for (let i = 0; i < 8; i++) {
+    g.fillStyle = i < state.ring ? '#7fe7a0' : i === state.ring ? '#ffd166' : 'rgba(246,234,216,0.3)';
+    g.beginPath(); g.arc(322 + i * 14, 40, 5, 0, 7); g.fill();
+  }
+  // Compass ribbon with the target bearing marked.
+  panel(W / 2 - 190, 18, 380, 44);
+  const hdg = headingDeg();
+  g.textAlign = 'center'; g.font = '700 15px system-ui, sans-serif';
+  for (let d = -60; d <= 60; d += 15) {
+    const bearing = (hdg + d + 360) % 360;
+    const x = W / 2 + d * 2.9;
+    g.fillStyle = d === 0 ? '#ffd166' : 'rgba(246,234,216,0.75)';
+    const label = bearing === 0 ? 'N' : bearing === 90 ? 'E' : bearing === 180 ? 'S' : bearing === 270 ? 'W' : String(bearing);
+    g.fillText(label, x, 47);
+  }
+  g.fillStyle = '#ff7a3c';
+  g.beginPath(); g.moveTo(W / 2 - 7, 20); g.lineTo(W / 2 + 7, 20); g.lineTo(W / 2, 31); g.closePath(); g.fill();
+  // Instrument cluster, bottom left: speed, altitude, throttle.
+  panel(22, H - 148, 330, 126);
+  gauge(84, H - 92, 44, state.speed / 220, 'KNOTS', String(Math.round(state.speed)), '#7fe7dc');
+  gauge(196, H - 92, 44, state.y / 420, 'ALTITUDE m', String(Math.round(state.y)), '#ffd166');
+  gauge(300, H - 92, 36, state.throttle, 'THROTTLE', Math.round(state.throttle * 100) + '%', '#ff9d5c');
+  // Artificial horizon, bottom right.
+  panel(W - 196, H - 148, 174, 126);
+  g.save();
+  g.beginPath(); g.arc(W - 109, H - 92, 46, 0, 7); g.clip();
+  g.translate(W - 109, H - 92); g.rotate(-state.bank * 0.5);
+  g.fillStyle = '#7a2e6d'; g.fillRect(-70, -70 + state.pitch * 26, 140, 70);
+  g.fillStyle = '#2e2a63'; g.fillRect(-70, state.pitch * 26, 140, 70);
+  g.strokeStyle = '#f6ead8'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(-70, state.pitch * 26); g.lineTo(70, state.pitch * 26); g.stroke();
+  g.restore();
+  g.strokeStyle = '#ffd166'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(W - 141, H - 92); g.lineTo(W - 119, H - 92);
+  g.moveTo(W - 99, H - 92); g.lineTo(W - 77, H - 92); g.stroke();
+  g.fillStyle = '#f6ead8'; g.textAlign = 'center'; g.font = '600 11px system-ui, sans-serif';
+  g.fillText('ATTITUDE', W - 109, H - 32);
+  // Wind readout and the running message line.
+  g.textAlign = 'right'; g.font = '600 14px system-ui, sans-serif'; g.fillStyle = '#f6ead8';
+  g.fillText('wind ' + (state.wind >= 0 ? '→ ' : '← ') + Math.abs(Math.round(state.wind * 22)) + ' kt', W - 30, 44);
+  if (state.messageT > 0) {
+    g.globalAlpha = clamp(state.messageT, 0, 1);
+    panel(W / 2 - 330, 76, 660, 42);
+    g.fillStyle = '#fff3c4'; g.textAlign = 'center'; g.font = '700 18px system-ui, sans-serif';
+    g.fillText(state.message, W / 2, 104);
+    g.globalAlpha = 1;
+  }
+}
+function drawMinimap() {
+  const x0 = W - 196, y0 = 84, w = 174, h = 196;
+  panel(x0, y0, w, h);
+  g.fillStyle = 'rgba(46,42,99,0.9)'; g.fillRect(x0 + 8, y0 + 8, w - 16, h - 16);
+  const mx = wx => x0 + w / 2 + wx * 0.16, mz = wz => y0 + h - 14 - wz / (RUNWAY_Z + 900) * (h - 28);
+  for (let i = 0; i < 14; i++) {
+    const isl = islandAt(i);
+    g.fillStyle = isl.volcano ? '#8a5a72' : '#2e6b57';
+    g.beginPath(); g.ellipse(mx(isl.x), mz(isl.z), 13, 7, 0, 0, 7); g.fill();
+  }
+  g.strokeStyle = 'rgba(255,209,102,0.65)'; g.setLineDash([4, 4]); g.lineWidth = 1.6;
+  g.beginPath(); g.moveTo(mx(0), mz(0));
+  RINGS.forEach(r => g.lineTo(mx(r.x), mz(r.z)));
+  g.lineTo(mx(0), mz(RUNWAY_Z)); g.stroke(); g.setLineDash([]);
+  RINGS.forEach((r, i) => {
+    g.strokeStyle = i < state.ring ? '#7fe7a0' : i === state.ring ? '#ffd166' : '#7fe7dc';
+    g.lineWidth = 2; g.beginPath(); g.arc(mx(r.x), mz(r.z), 5, 0, 7); g.stroke();
+  });
+  g.fillStyle = '#f6ead8'; g.fillRect(mx(0) - 3, mz(RUNWAY_Z) - 9, 6, 18);
+  g.fillStyle = '#ff7a3c';
+  g.beginPath(); g.arc(mx(state.x), mz(state.z), 4.5, 0, 7); g.fill();
+  g.fillStyle = '#f6ead8'; g.textAlign = 'left'; g.font = '600 11px system-ui, sans-serif';
+  g.fillText('CHART', x0 + 14, y0 + 22);
+}
+function update(dt) {
+  state.t += dt;
+  if (state.messageT > 0) state.messageT -= dt;
+  if (state.mode !== 'flying') return;
+  state.wind = Math.sin(state.z * 0.00045) * 0.8 + Math.sin(state.t * 0.23) * 0.25;
+  let steerX = 0, steerY = 0;
+  if (keys.ArrowLeft || keys.KeyA) steerX -= 1;
+  if (keys.ArrowRight || keys.KeyD) steerX += 1;
+  if (keys.ArrowUp || keys.KeyW) steerY += 1;
+  if (keys.ArrowDown || keys.KeyS) steerY -= 1;
+  if (mouse && !state.demo) {
+    steerX += clamp((mouse.x - 0.5) * 2.4, -1, 1);
+    steerY += clamp((0.46 - mouse.y) * 2.2, -1, 1);
+  }
+  if (keys.ShiftLeft || keys.ShiftRight) state.throttle = clamp(state.throttle + dt * 0.5, 0, 1);
+  if (keys.ControlLeft || keys.ControlRight) state.throttle = clamp(state.throttle - dt * 0.5, 0, 1);
+  const targetSpeed = 42 + state.throttle * 168 - Math.max(0, steerY) * 14;
+  state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 0.8);
+  state.bank += (clamp(steerX, -1, 1) - state.bank) * Math.min(1, dt * 5);
+  state.pitch += (clamp(steerY, -1, 1) - state.pitch) * Math.min(1, dt * 5);
+  state.vx = state.bank * (46 + state.speed * 0.34) + state.wind * 9;
+  state.vy = state.pitch * 52 - (state.speed < 66 ? (66 - state.speed) * 0.55 : 0);
+  state.x = clamp(state.x + state.vx * dt, -520, 520);
+  state.y += state.vy * dt;
+  const prevZ = state.z;
+  state.z += state.speed * dt * 1.55;
+  // Ring crossing: judged on the plane's offset as it passes the hoop.
+  if (state.ring < RINGS.length) {
+    const r = RINGS[state.ring];
+    if (prevZ < r.z && state.z >= r.z) {
+      const off = Math.hypot(state.x - r.x, (state.y - r.y) * 1.25);
+      if (off < 58) {
+        const gained = Math.round(320 - off * 3.4);
+        state.score += gained; state.ring += 1;
+        say(off < 20 ? 'Dead centre! +' + gained + ' — the post flies on.'
+                     : 'Through the ring! +' + gained);
+      } else {
+        state.ring += 1; state.post = Math.max(0, state.post - 1); state.shake = 0.5;
+        say('Missed that harbour — one sack of post stays aboard.');
+      }
+      if (state.ring >= RINGS.length) say('All rings done. Line up on the lighthouse runway.');
+    }
+  }
+  // Sea contact: a splash ending, unless it is the runway touchdown.
+  if (state.y <= 4) {
+    const onStrip = state.z > RUNWAY_Z - 60 && state.z < RUNWAY_Z + 880 && Math.abs(state.x) < 46;
+    if (onStrip && state.vy > -34 && state.speed < 150) {
+      state.mode = 'landed'; state.y = 4;
+      const bonus = state.post * 120 + Math.max(0, 260 - Math.round(Math.abs(state.x) * 3));
+      state.score += bonus; state.best = Math.max(state.best, state.score);
+      say('Touchdown! Post delivered, bonus +' + bonus + '.');
+    } else if (onStrip) {
+      state.mode = 'ditched'; say('Too hot and heavy — she nosed into the strip.');
+    } else {
+      state.mode = 'ditched'; state.shake = 1;
+      say('Splash. The archipelago keeps the morning post today.');
+    }
+  }
+  if (state.z > RUNWAY_Z + 1500 && state.mode === 'flying') {
+    state.mode = 'done'; say('Past the lighthouse and out of island — turn back next dawn.');
+  }
+  state.y = Math.min(state.y, 430);
+  if (state.shake > 0) state.shake = Math.max(0, state.shake - dt);
+}
+function drawTitle() {
+  g.fillStyle = 'rgba(16,10,34,0.42)'; g.fillRect(0, 0, W, H);
+  panel(W / 2 - 400, 108, 800, 430);
+  g.textAlign = 'center';
+  g.fillStyle = '#ffd166'; g.font = '900 74px Georgia, serif';
+  g.fillText('SAFFRON RUNWAY', W / 2, 208);
+  g.fillStyle = '#ffb35c'; g.font = 'italic 600 24px Georgia, serif';
+  g.fillText('the dawn post run over the Ember Isles', W / 2, 248);
+  g.fillStyle = '#f6ead8'; g.font = '400 20px system-ui, sans-serif';
+  const lines = [
+    'Eight harbour rings, one lighthouse runway, and a plane full of post.',
+    'Thread each golden ring as close to its heart as you dare,',
+    'then ease her down on the strip before the island runs out.',
+    '',
+    '← → or A D   bank        ↑ ↓ or W S   climb and sink',
+    'Shift / Ctrl   throttle        mouse   gentle steering',
+    'P pause · R restart · Enter to fly',
+  ];
+  lines.forEach((line, i) => g.fillText(line, W / 2, 306 + i * 31));
+  const pulse = 0.72 + 0.28 * Math.sin(state.t * 3.2);
+  g.globalAlpha = pulse; g.fillStyle = '#7fe7a0';
+  g.font = '800 27px system-ui, sans-serif';
+  g.fillText('PRESS ENTER — OR CLICK — TO TAKE OFF', W / 2, 512);
+  g.globalAlpha = 1;
+}
+function drawEnd() {
+  g.fillStyle = 'rgba(16,10,34,0.45)'; g.fillRect(0, 0, W, H);
+  panel(W / 2 - 340, 170, 680, 330);
+  g.textAlign = 'center';
+  const won = state.mode === 'landed';
+  g.fillStyle = won ? '#7fe7a0' : '#ff9d5c';
+  g.font = '900 54px Georgia, serif';
+  g.fillText(won ? 'POST DELIVERED' : state.mode === 'done' ? 'OUT OF ISLAND' : 'DITCHED', W / 2, 256);
+  g.fillStyle = '#f6ead8'; g.font = '400 21px system-ui, sans-serif';
+  g.fillText(state.message, W / 2, 306);
+  g.font = '700 26px system-ui, sans-serif'; g.fillStyle = '#ffd166';
+  g.fillText('score ' + state.score + '   ·   rings ' + state.ring + '/8   ·   post ' + state.post + '/8', W / 2, 362);
+  if (state.best > 0) {
+    g.font = '600 18px system-ui, sans-serif'; g.fillStyle = '#f6ead8';
+    g.fillText('best this session: ' + state.best, W / 2, 398);
+  }
+  g.fillStyle = '#7fe7a0'; g.font = '800 23px system-ui, sans-serif';
+  g.fillText('ENTER OR R — FLY THE DAWN RUN AGAIN', W / 2, 458);
+}
+function drawPaused() {
+  g.fillStyle = 'rgba(16,10,34,0.5)'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#ffd166'; g.textAlign = 'center';
+  g.font = '900 56px Georgia, serif'; g.fillText('HOLDING PATTERN', W / 2, H / 2);
+  g.fillStyle = '#f6ead8'; g.font = '600 21px system-ui, sans-serif';
+  g.fillText('P to resume · R to restart the run', W / 2, H / 2 + 44);
+}
+function draw() {
+  g.save();
+  if (state.shake > 0) {
+    g.translate((hash(Math.floor(state.t * 40)) - 0.5) * 14 * state.shake,
+                (hash(Math.floor(state.t * 40) + 9) - 0.5) * 10 * state.shake);
+  }
+  drawSky(); drawSea();
+  // Far to near so nearer islands paint over farther ones.
+  const islands = [];
+  for (let i = 0; i < 16; i++) islands.push(islandAt(i));
+  islands.sort((a, b) => b.z - a.z).forEach(drawIsland);
+  for (let i = 7; i >= 0; i--) drawBoat(i);
+  drawRunway();
+  for (let i = RINGS.length - 1; i >= 0; i--) drawRing(RINGS[i], i);
+  drawBirds();
+  drawPlane();
+  g.restore();
+  drawHud(); drawMinimap();
+  if (state.mode === 'title') drawTitle();
+  if (state.mode === 'paused') drawPaused();
+  if (['landed', 'ditched', 'done'].includes(state.mode)) drawEnd();
+}
+// Screenshot scenes: ?scene=ring|volcano|approach stages the same flight
+// the player flies, so the cover shots are honest renders of the game.
+const scene = new URLSearchParams(location.search).get('scene');
+if (scene) {
+  state.demo = true; startFlight();
+  if (scene === 'ring') { state.z = 1180; state.x = 40; state.y = 196; state.ring = 1; state.score = 285; state.speed = 132; }
+  if (scene === 'volcano') { state.z = 5050; state.x = -60; state.y = 268; state.ring = 5; state.score = 1420; state.speed = 148; }
+  if (scene === 'approach') { state.z = 6720; state.x = 26; state.y = 118; state.ring = 8; state.score = 2310; state.speed = 96; state.throttle = 0.34; }
+  say(scene === 'approach' ? 'All rings done. Line up on the lighthouse runway.'
+      : 'Thread the harbour rings, then land by the lighthouse.');
+  state.mode = 'flying';
+  // Hold the staged moment still for the camera.
+  const frozen = { ...state };
+  setInterval(() => { Object.assign(state, frozen); state.t += 0.05; }, 50);
+}
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

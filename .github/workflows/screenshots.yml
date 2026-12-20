@@ -12,17 +12,24 @@ jobs:
       - uses: actions/checkout@v4
       - name: Capture game screenshots
         run: |
-          mkdir -p screenshots
-          google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=4000 --screenshot=screenshots/title.png "file://$PWD/game/index.html"
-          python3 - <<'PY'
-          html = open('game/index.html').read()
-          html = html.replace("mode: 'title'", "mode: 'flying'")
-          html = html.replace('demo: false', 'demo: true')
-          html = html.replace('t: 0, z: 0,', 't: 0, z: 650,')
-          open('/tmp/gameplay.html','w').write(html)
-          PY
-          google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=6000 --screenshot=screenshots/gameplay.png "file:///tmp/gameplay.html"
-          ls -la screenshots
+          mkdir -p screenshots /tmp/cap
+          cd /tmp/cap && npm init -y >/dev/null && npm i puppeteer-core --no-audit --no-fund
+          cat > /tmp/cap/capture.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const root = process.env.GITHUB_WORKSPACE;
+          const browser = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--disable-gpu','--hide-scrollbars']});
+          const page = await browser.newPage();
+          await page.setViewport({width:1600,height:1000});
+          await page.goto('file://' + root + '/game/index.html');
+          await new Promise(r=>setTimeout(r,1500));
+          await page.screenshot({path:root + '/screenshots/title.png'});
+          await page.keyboard.press('Enter');
+          await new Promise(r=>setTimeout(r,5000));
+          await page.screenshot({path:root + '/screenshots/gameplay.png'});
+          await browser.close();
+          JS
+          node /tmp/cap/capture.mjs
+          ls -la $GITHUB_WORKSPACE/screenshots
       - name: Commit screenshots
         run: |
           git config user.name "github-actions[bot]"

@@ -12,6 +12,12 @@ recognisable islands, a volcano and sailing boats, with altitude, speed,
 heading, throttle and attitude instruments lit on the HUD, plus a chart
 minimap of the whole route.
 
+## Screenshots
+
+![Saffron Runway title screen](screenshots/title.png)
+
+![Saffron Runway gameplay](screenshots/gameplay.png)
+
 Controls: arrow keys or WASD to bank, climb and sink; Shift/Ctrl for
 throttle; the mouse steers gently; P pauses, R restarts, Enter takes off.
 Ring score rewards flying through the heart of each hoop, and a gentle

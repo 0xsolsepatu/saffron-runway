@@ -1,0 +1,30 @@
+name: Screenshots
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/screenshots.yml']
+permissions:
+  contents: write
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture game screenshots
+        run: |
+          mkdir -p screenshots
+          google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=4000 --screenshot=screenshots/title.png "file://$PWD/game/index.html"
+          python3 - <<'PY'
+          html = open('game/index.html').read()
+          inject = "<script>setTimeout(()=>{window.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));document.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));var c=document.querySelector('canvas');if(c)c.click();},600)</script>"
+          open('/tmp/gameplay.html','w').write(html.replace('</body>', inject + '</body>'))
+          PY
+          google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,1000 --virtual-time-budget=7000 --screenshot=screenshots/gameplay.png "file:///tmp/gameplay.html"
+          ls -la screenshots
+      - name: Commit screenshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add screenshots
+          git commit -m "Add game screenshots" || echo "no changes"
+          git push
